@@ -71,6 +71,40 @@ After all picks are backtested, the app computes aggregate stats using the **cur
 
 Picks that errored (invalid ticker, no data) are excluded from summary calculations.
 
+### 5. Portfolio Simulation
+
+The app simulates what would have happened if you invested $10,000 by splitting it equally across all valid picks (equal-weight allocation).
+
+**How it works:**
+
+1. Take the initial investment ($10,000) and divide it by the number of valid picks. For example, 5 valid picks = $2,000 per position.
+2. For each position, calculate its final value using the current return:
+
+   ```
+   position_value = allocation × (1 + current_return / 100)
+   ```
+
+3. Sum all position values to get the total portfolio value.
+4. Derive the overall P&L and return percentage:
+
+   ```
+   pnl = final_value - initial_investment
+   return_pct = (pnl / initial_investment) × 100
+   ```
+
+**Example:** If you have 3 picks with current returns of +20%, -10%, and +50%, each gets $3,333.33:
+
+| Pick | Allocation | Return | Final Value |
+|------|-----------|--------|-------------|
+| A    | $3,333.33 | +20%   | $4,000.00   |
+| B    | $3,333.33 | -10%   | $3,000.00   |
+| C    | $3,333.33 | +50%   | $5,000.00   |
+| **Total** | **$10,000** | **+20%** | **$12,000.00** |
+
+This is displayed as a prominent card at the top of the results: the overall return percentage, dollar P&L, and final portfolio value.
+
+**Note:** If the same ticker is mentioned in multiple tweets, each mention is treated as an independent position with its own entry date and allocation. This reflects the fact that each tweet represents a distinct call at a distinct price.
+
 ### Manual Input Mode
 
 If the scraper can't reach X or you want to test specific picks, switch to the "Paste Tweets" tab. Enter one tweet per line, optionally prefixed with a date:

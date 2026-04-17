@@ -5,6 +5,8 @@ import { backtestPicks } from '../services/backtester.js';
 
 const router = express.Router();
 
+const INITIAL_INVESTMENT = 10000;
+
 function buildResponse(username, picks, results) {
   const validResults = results.filter((r) => !r.error && r.currentReturn != null);
   const returns = validResults.map((r) => r.currentReturn);
@@ -20,6 +22,18 @@ function buildResponse(username, picks, results) {
   for (const r of validResults) {
     if (!bestPick || r.currentReturn > bestPick.currentReturn) bestPick = r;
     if (!worstPick || r.currentReturn < worstPick.currentReturn) worstPick = r;
+  }
+
+  let portfolio = { initialInvestment: INITIAL_INVESTMENT, finalValue: null, returnPct: null, pnl: null };
+  if (validResults.length > 0) {
+    const allocationPerPick = INITIAL_INVESTMENT / validResults.length;
+    let totalFinalValue = 0;
+    for (const r of validResults) {
+      totalFinalValue += allocationPerPick * (1 + r.currentReturn / 100);
+    }
+    portfolio.finalValue = parseFloat(totalFinalValue.toFixed(2));
+    portfolio.pnl = parseFloat((totalFinalValue - INITIAL_INVESTMENT).toFixed(2));
+    portfolio.returnPct = parseFloat((((totalFinalValue - INITIAL_INVESTMENT) / INITIAL_INVESTMENT) * 100).toFixed(1));
   }
 
   const picksMapped = results.map((r) => ({
@@ -47,6 +61,7 @@ function buildResponse(username, picks, results) {
       winRate,
       bestPick: bestPick ? { ticker: bestPick.ticker, return: bestPick.currentReturn } : null,
       worstPick: worstPick ? { ticker: worstPick.ticker, return: worstPick.currentReturn } : null,
+      portfolio,
     },
   };
 }
@@ -60,6 +75,7 @@ const emptyResponse = (username) => ({
     winRate: null,
     bestPick: null,
     worstPick: null,
+    portfolio: { initialInvestment: INITIAL_INVESTMENT, finalValue: null, returnPct: null, pnl: null },
   },
   message: 'No stock ticker mentions ($TICKER) found.',
 });

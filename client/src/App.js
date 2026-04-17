@@ -98,6 +98,12 @@ function App() {
     return null;
   };
 
+  const formatDollar = (val) => {
+    if (val == null) return '--';
+    const prefix = val >= 0 ? '+$' : '-$';
+    return prefix + Math.abs(val).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
   const canSubmit = mode === 'username'
     ? username.trim().length > 0
     : manualTweets.trim().length > 0;
@@ -209,6 +215,25 @@ function App() {
 
             {results.summary && results.summary.totalPicks > 0 && (
               <>
+                {results.summary.portfolio && results.summary.portfolio.finalValue != null && (
+                  <div className="portfolio-card">
+                    <span className="portfolio-label">
+                      Portfolio Performance (${results.summary.portfolio.initialInvestment.toLocaleString()} equal-weight investment)
+                    </span>
+                    <div className="portfolio-values">
+                      <span className={`portfolio-return ${returnClass(results.summary.portfolio.returnPct)}`}>
+                        {formatReturn(results.summary.portfolio.returnPct)}
+                      </span>
+                      <span className={`portfolio-pnl ${returnClass(results.summary.portfolio.pnl)}`}>
+                        {formatDollar(results.summary.portfolio.pnl)}
+                      </span>
+                    </div>
+                    <span className="portfolio-final">
+                      Final value: ${results.summary.portfolio.finalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                )}
+
                 <div className="summary-grid">
                   <div className="summary-card">
                     <span className="summary-label">Total Picks</span>
