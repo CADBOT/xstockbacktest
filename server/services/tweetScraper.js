@@ -1,88 +1,101 @@
-import { parseStringPromise } from 'xml2js';
+import puppeteer from 'puppeteer-core';
 
-const NITTER_INSTANCES = [
-  'nitter.net',
-  'nitter.privacydev.net',
-  'nitter.poast.org',
-  'nitter.cz',
-  'nitter.1d4.us',
-  'nitter.kavin.rocks',
-];
+import { existsSync } from 'fs';
 
-const FETCH_TIMEOUT_MS = 10000;
+const CHROME_PATHS = [
+  process.env.CHROME_PATH,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/chromium',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+].filter(Boolean);
 
-async function fetchRssFromInstance(instance, username) {
-  const url = `https://${instance}/${username}/rss`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; StockBacktestBot/1.0)',
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} from ${instance}`);
-    }
-
-    const xml = await response.text();
-    if (!xml || !xml.includes('<rss')) {
-      throw new Error(`Invalid RSS response from ${instance}`);
-    }
-
-    return xml;
-  } finally {
-    clearTimeout(timeout);
+function findChrome() {
+  for (const p of CHROME_PATHS) {
+    if (existsSync(p)) return p;
   }
+  throw new Error(
+    'Chrome/Chromium not found. Install Google Chrome or set the CHROME_PATH environment variable.'
+  );
 }
 
-async function parseRss(xml) {
-  const result = await parseStringPromise(xml, { explicitArray: false });
+function extractTweetsFromResponse(rawBody) {
+  const data = JSON.parse(rawBody);
+  const timeline = data.data?.user?.result?.timeline?.timeline
+    || data.data?.user?.result?.timeline_v2?.timeline;
+  if (!timeline) return [];
 
-  const channel = result?.rss?.channel;
-  if (!channel || !channel.item) {
-    return [];
+  const tweets = [];
+  for (const inst of (timeline.instructions || [])) {
+    for (const entry of (inst.entries || [])) {
+      const result = entry.content?.itemContent?.tweet_results?.result;
+      if (!result) continue;
+      const legacy = (result.tweet || result).legacy;
+      if (!legacy?.full_text) continue;
+      tweets.push({
+        text: legacy.full_text,
+        date: new Date(legacy.created_at),
+      });
+    }
   }
 
-  const items = Array.isArray(channel.item) ? channel.item : [channel.item];
-
-  return items
-    .map((item) => {
-      const text = item.title || item.description || '';
-      const dateStr = item.pubDate || '';
-      const date = dateStr ? new Date(dateStr) : null;
-
-      if (!text || !date || isNaN(date.getTime())) {
-        return null;
-      }
-
-      return { text, date };
-    })
-    .filter(Boolean);
+  return tweets.sort((a, b) => b.date - a.date);
 }
 
 export async function scrapeTweets(username) {
-  const errors = [];
+  console.log(`Launching browser to scrape @${username}...`);
 
-  for (const instance of NITTER_INSTANCES) {
-    try {
-      console.log(`Trying nitter instance: ${instance}`);
-      const xml = await fetchRssFromInstance(instance, username);
-      const tweets = await parseRss(xml);
-      console.log(`Success: got ${tweets.length} tweets from ${instance}`);
-      return tweets;
-    } catch (err) {
-      const msg = `${instance}: ${err.message}`;
-      console.warn(`Nitter instance failed — ${msg}`);
-      errors.push(msg);
+  const browser = await puppeteer.launch({
+    executablePath: findChrome(),
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+  });
+
+  try {
+    const page = await browser.newPage();
+    await page.setUserAgent(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+    );
+
+    await page.setRequestInterception(true);
+
+    let rawBody = null;
+    page.on('request', (req) => req.continue());
+    page.on('response', async (resp) => {
+      if (resp.url().includes('UserTweets') && !rawBody) {
+        try {
+          rawBody = (await resp.buffer()).toString();
+        } catch {}
+      }
+    });
+
+    await page.goto(`https://x.com/${username}`, {
+      waitUntil: 'networkidle2',
+      timeout: 30000,
+    });
+
+    await new Promise((r) => setTimeout(r, 4000));
+
+    if (!rawBody) {
+      const pageContent = await page.content();
+      if (pageContent.includes('This account doesn') || pageContent.includes('Account suspended')) {
+        throw new Error(`Account @${username} not found or suspended.`);
+      }
+      throw new Error('Could not capture tweet data. The page may have required login.');
     }
-  }
 
-  throw new Error(
-    'Unable to fetch tweets automatically. Public nitter instances are currently unavailable. ' +
-    'Please use the "Paste Tweets" tab to manually input tweets with $TICKER mentions.'
-  );
+    const tweets = extractTweetsFromResponse(rawBody);
+    console.log(`Scraped ${tweets.length} tweets from @${username}`);
+
+    if (tweets.length === 0) {
+      throw new Error(`No tweets found for @${username}. The account may have no public posts.`);
+    }
+
+    return tweets;
+  } finally {
+    await browser.close();
+  }
 }
